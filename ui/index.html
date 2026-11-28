@@ -1,0 +1,366 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Memory Assistant Demo</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --card: #ffffff; --ink: #1c2330; --muted: #65708a; --line: #dde1ea;
+    --accent: #2f5bea; --accent-ink: #ffffff; --ok: #1a7f4b; --bad: #b3261e; --warn: #9a6700;
+    --code: #eef1f6;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #12151c; --card: #1a1f2a; --ink: #e6e9f0; --muted: #94a0b8; --line: #2b3242;
+      --accent: #7b9bff; --accent-ink: #0d1220; --ok: #4cc38a; --bad: #ff7b72; --warn: #e3b341;
+      --code: #232a38;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  header { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between;
+           padding: 12px 16px; background: var(--card); border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 17px; margin: 0; }
+  .bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  main { display: grid; gap: 16px; padding: 16px; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px; min-width: 0; }
+  section h2 { font-size: 15px; margin: 0 0 10px; }
+  label { display: block; font-size: 12px; color: var(--muted); margin: 8px 0 3px; }
+  input, select, textarea { width: 100%; padding: 7px 9px; border: 1px solid var(--line); border-radius: 6px;
+        background: var(--bg); color: var(--ink); font: inherit; }
+  textarea { min-height: 70px; resize: vertical; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 13px; }
+  button { padding: 7px 12px; border-radius: 6px; border: 1px solid var(--line); background: var(--card);
+           color: var(--ink); font: inherit; cursor: pointer; }
+  button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+  button.danger { color: var(--bad); }
+  button:disabled { opacity: .5; cursor: default; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 10px; }
+  .row > * { flex: 0 0 auto; }
+  .grow { flex: 1 1 140px !important; }
+  pre { background: var(--code); border-radius: 6px; padding: 8px; overflow: auto; max-height: 260px;
+        font-size: 12.5px; margin: 6px 0 0; white-space: pre-wrap; word-break: break-word; }
+  .answer { font-size: 15px; background: var(--code); border-radius: 6px; padding: 9px; margin-top: 8px;
+            white-space: pre-wrap; }
+  .muted { color: var(--muted); font-size: 13px; }
+  .pill { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 12px; border: 1px solid var(--line); }
+  .pill.ok { color: var(--ok); } .pill.bad { color: var(--bad); } .pill.warn { color: var(--warn); }
+  .ev { border-left: 3px solid var(--accent); padding: 3px 8px; margin: 5px 0; font-size: 13px; }
+  .ev b { font-family: ui-monospace, Menlo, Consolas, monospace; }
+  .tabs { display: flex; gap: 6px; margin-bottom: 4px; }
+  .tabs button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+  .item { border: 1px solid var(--line); border-radius: 8px; padding: 8px; margin-top: 8px; }
+  .hidden { display: none; }
+  .switch { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
+  .switch input { width: auto; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Memory Assistant Demo</h1>
+  <div class="bar">
+    <span id="health" class="pill warn">checking…</span>
+    <label class="switch" style="margin:0" title="Demo only. Off by default. The scored run never uses it.">
+      <input type="checkbox" id="reviewMode"> Human review (demo)
+    </label>
+    <span id="reviewBadge" class="pill">review: off</span>
+    <button class="danger" id="resetBtn">Reset memory</button>
+  </div>
+</header>
+
+<main>
+  <!-- Send a message -->
+  <section>
+    <h2>1. Send a message</h2>
+    <div class="tabs">
+      <button id="tabChat" aria-pressed="true">Chat</button>
+      <button id="tabEvent" aria-pressed="false">App event</button>
+    </div>
+    <div class="row">
+      <div class="grow"><label for="msgId">Message id</label><input id="msgId" value="m001"></div>
+      <div class="grow"><label for="msgTs">Timestamp (ISO, +05:30)</label><input id="msgTs"></div>
+    </div>
+    <div id="chatFields">
+      <label for="userTurn">User says</label><textarea id="userTurn" placeholder="e.g. I moved gym to 7 pm"></textarea>
+      <label for="asstTurn">Assistant replies (optional)</label><textarea id="asstTurn"></textarea>
+    </div>
+    <div id="eventFields" class="hidden">
+      <div class="row">
+        <div class="grow"><label for="evSource">source</label>
+          <select id="evSource"><option>inbound</option><option>user</option><option>assistant</option></select></div>
+        <div class="grow"><label for="evOp">op</label>
+          <select id="evOp">
+            <option>add_message</option><option>add_person</option><option>add_event</option>
+            <option>update_event</option><option>cancel_event</option><option>rsvp_event</option>
+            <option>add_email</option><option>add_doc</option><option>update_doc</option>
+            <option>add_doc_comment</option><option>add_task</option><option>update_task</option>
+            <option>add_task_comment</option><option>add_reminder</option><option>complete_reminder</option>
+          </select></div>
+      </div>
+      <label for="evData">data (JSON)</label>
+      <textarea id="evData">{"channel": "#payments-team", "from": "@nikhil", "text": ""}</textarea>
+    </div>
+    <div class="row">
+      <button class="primary" id="sendBtn">Send message</button>
+      <span id="sendStatus" class="muted"></span>
+    </div>
+    <hr style="border:0;border-top:1px solid var(--line);margin:14px 0">
+    <label for="replayFile">Replay a stream file (stream.jsonl), one message at a time, in order</label>
+    <input type="file" id="replayFile" accept=".jsonl,.json,.txt">
+    <div class="row">
+      <button id="replayBtn" disabled>Replay</button>
+      <button id="replayStop" disabled>Stop</button>
+      <span id="replayStatus" class="muted"></span>
+    </div>
+  </section>
+
+  <!-- Ask -->
+  <section>
+    <h2>2. Ask a question</h2>
+    <label for="question">Question</label>
+    <input id="question" placeholder="e.g. What time is my gym session?">
+    <div class="row"><button class="primary" id="askBtn">Ask</button><span id="askStatus" class="muted"></span></div>
+    <div id="answerBox" class="answer hidden"></div>
+    <div id="evidenceBox"></div>
+    <details><summary class="muted">Trace</summary><pre id="askTrace">–</pre></details>
+  </section>
+
+  <!-- Act -->
+  <section>
+    <h2>3. Give a job (/act)</h2>
+    <label for="request">Request</label>
+    <input id="request" placeholder="e.g. Move my dentist appointment to Monday, same time">
+    <label for="mcpUrl">mcp_url</label><input id="mcpUrl" value="http://localhost:8800/mcp">
+    <label for="toolsUrl">tools_url</label><input id="toolsUrl" value="http://localhost:8800/tools">
+    <p class="muted">Start the mock world first: <code>python3 -m world.server --port 8800 --persona data/dev/persona_a --date 2026-11-03</code>.
+      With Docker, use <code>host.docker.internal</code> instead of <code>localhost</code>.</p>
+    <div class="row"><button class="primary" id="actBtn">Run job</button><span id="actStatus" class="muted"></span></div>
+    <div id="replyBox" class="answer hidden"></div>
+    <details><summary class="muted">Trace</summary><pre id="actTrace">–</pre></details>
+  </section>
+
+  <!-- Memory view -->
+  <section>
+    <h2>4. Memory view</h2>
+    <div class="row" style="margin-top:0"><button id="refreshBtn">Refresh</button>
+      <span id="memStatus" class="muted"></span></div>
+    <pre id="memView">Nothing yet.</pre>
+  </section>
+
+  <!-- Review queue -->
+  <section>
+    <h2>5. Review queue</h2>
+    <p class="muted" id="reviewNote">Human review is off. Turn it on in the header to use this panel.</p>
+    <div id="queue"></div>
+  </section>
+</main>
+
+<script>
+(function () {
+  "use strict";
+  const $ = (id) => document.getElementById(id);
+
+  // ---- helpers -------------------------------------------------------------
+  async function api(method, path, body) {
+    const opt = { method, headers: { "Content-Type": "application/json" } };
+    if (body !== undefined) opt.body = JSON.stringify(body);
+    const r = await fetch(path, opt);
+    let data = null;
+    try { data = await r.json(); } catch (e) { data = null; }
+    if (!r.ok) throw new Error((data && data.error) || ("HTTP " + r.status));
+    return data;
+  }
+  function nowIst() {
+    // current time written with a +05:30 offset, e.g. 2026-11-03T19:50:00+05:30
+    const d = new Date(Date.now() + 330 * 60000);
+    return d.toISOString().slice(0, 19) + "+05:30";
+  }
+  function pretty(x) { return JSON.stringify(x, null, 2); }
+  function setStatus(el, text, cls) { el.textContent = text; if (cls !== undefined) el.className = cls; }
+  function busy(btn, on) { btn.disabled = on; }
+
+  // ---- health --------------------------------------------------------------
+  async function checkHealth() {
+    try { await api("GET", "/health"); setStatus($("health"), "service up", "pill ok"); }
+    catch (e) { setStatus($("health"), "service down", "pill bad"); }
+  }
+
+  // ---- send message --------------------------------------------------------
+  let msgKind = "chat";
+  function setTab(kind) {
+    msgKind = kind;
+    $("tabChat").setAttribute("aria-pressed", kind === "chat");
+    $("tabEvent").setAttribute("aria-pressed", kind === "event");
+    $("chatFields").classList.toggle("hidden", kind !== "chat");
+    $("eventFields").classList.toggle("hidden", kind !== "event");
+  }
+  $("tabChat").onclick = () => setTab("chat");
+  $("tabEvent").onclick = () => setTab("event");
+  $("msgTs").value = nowIst();
+
+  function bumpId() {
+    const m = /^(\D*)(\d+)$/.exec($("msgId").value.trim());
+    if (m) $("msgId").value = m[1] + String(Number(m[2]) + 1).padStart(m[2].length, "0");
+  }
+
+  $("sendBtn").onclick = async () => {
+    const id = $("msgId").value.trim(), ts = $("msgTs").value.trim();
+    let message;
+    if (msgKind === "chat") {
+      const turns = [];
+      if ($("userTurn").value.trim()) turns.push({ role: "user", content: $("userTurn").value });
+      if ($("asstTurn").value.trim()) turns.push({ role: "assistant", content: $("asstTurn").value });
+      if (!turns.length) return setStatus($("sendStatus"), "Write what the user says first.", "muted");
+      message = { id, ts, type: "chat", turns };
+    } else {
+      let data;
+      try { data = JSON.parse($("evData").value); }
+      catch (e) { return setStatus($("sendStatus"), "data is not valid JSON.", "muted"); }
+      message = { id, ts, type: "event", source: $("evSource").value, op: $("evOp").value, data };
+    }
+    busy($("sendBtn"), true);
+    setStatus($("sendStatus"), "sending…");
+    try {
+      await api("POST", "/message", { message });
+      setStatus($("sendStatus"), "sent " + id);
+      bumpId();
+      $("msgTs").value = nowIst();
+      if (msgKind === "chat") { $("userTurn").value = ""; $("asstTurn").value = ""; }
+      refreshState();
+    } catch (e) { setStatus($("sendStatus"), "failed: " + e.message); }
+    busy($("sendBtn"), false);
+  };
+
+  // ---- replay a stream file ------------------------------------------------
+  let replayLines = [], replayStop = false;
+  $("replayFile").onchange = async (ev) => {
+    const f = ev.target.files[0];
+    if (!f) return;
+    const text = await f.text();
+    replayLines = text.split("\n").map((l) => l.trim()).filter(Boolean);
+    setStatus($("replayStatus"), replayLines.length + " messages loaded");
+    $("replayBtn").disabled = !replayLines.length;
+  };
+  $("replayStop").onclick = () => { replayStop = true; };
+  $("replayBtn").onclick = async () => {
+    replayStop = false;
+    $("replayBtn").disabled = true; $("replayStop").disabled = false;
+    let i = 0;
+    for (; i < replayLines.length && !replayStop; i++) {
+      let msg;
+      try { msg = JSON.parse(replayLines[i]); }
+      catch (e) { setStatus($("replayStatus"), "line " + (i + 1) + " is not valid JSON; stopped"); break; }
+      try { await api("POST", "/message", { message: msg }); }
+      catch (e) { setStatus($("replayStatus"), (msg.id || "line " + (i + 1)) + " failed: " + e.message + " (continuing)"); }
+      setStatus($("replayStatus"), "sent " + (i + 1) + "/" + replayLines.length + (msg.id ? " (" + msg.id + ")" : ""));
+    }
+    if (replayStop) setStatus($("replayStatus"), "stopped after " + i + "/" + replayLines.length);
+    $("replayBtn").disabled = !replayLines.length; $("replayStop").disabled = true;
+    refreshState();
+  };
+
+  // ---- ask -----------------------------------------------------------------
+  $("askBtn").onclick = async () => {
+    const q = $("question").value.trim();
+    if (!q) return;
+    busy($("askBtn"), true); setStatus($("askStatus"), "thinking…");
+    try {
+      const out = await api("POST", "/answer", { question: q });
+      $("answerBox").classList.remove("hidden");
+      $("answerBox").textContent = out.answer || "(empty answer)";
+      const box = $("evidenceBox"); box.textContent = "";
+      (out.evidence || []).forEach((e) => {
+        const d = document.createElement("div"); d.className = "ev";
+        const b = document.createElement("b"); b.textContent = e.message_id || "?";
+        d.append(b, " " + (e.text || "")); box.append(d);
+      });
+      if (!(out.evidence || []).length) {
+        const d = document.createElement("div"); d.className = "muted"; d.textContent = "No evidence returned.";
+        box.append(d);
+      }
+      $("askTrace").textContent = pretty(out.trace || []);
+      setStatus($("askStatus"), "");
+    } catch (e) { setStatus($("askStatus"), "failed: " + e.message); }
+    busy($("askBtn"), false);
+  };
+  $("question").addEventListener("keydown", (e) => { if (e.key === "Enter") $("askBtn").click(); });
+
+  // ---- act -----------------------------------------------------------------
+  $("actBtn").onclick = async () => {
+    const request = $("request").value.trim();
+    if (!request) return;
+    busy($("actBtn"), true); setStatus($("actStatus"), "working… (up to 90 s)");
+    try {
+      const out = await api("POST", "/act", { request, mcp_url: $("mcpUrl").value.trim(), tools_url: $("toolsUrl").value.trim() });
+      $("replyBox").classList.remove("hidden");
+      $("replyBox").textContent = out.reply || "(empty reply)";
+      $("actTrace").textContent = pretty(out.trace || []);
+      setStatus($("actStatus"), "");
+    } catch (e) { setStatus($("actStatus"), "failed: " + e.message); }
+    busy($("actBtn"), false);
+  };
+
+  // ---- memory view and review queue ---------------------------------------
+  function renderQueue(items) {
+    const q = $("queue"); q.textContent = "";
+    if (!items.length) {
+      const d = document.createElement("div"); d.className = "muted"; d.textContent = "Nothing waiting for review.";
+      q.append(d); return;
+    }
+    items.forEach((it) => {
+      const box = document.createElement("div"); box.className = "item";
+      const t = document.createElement("div"); t.textContent = it.summary || it.text || pretty(it);
+      const meta = document.createElement("div"); meta.className = "muted";
+      meta.textContent = [it.kind, it.reason, it.source_ids ? "from " + it.source_ids.join(", ") : ""].filter(Boolean).join(" · ");
+      const row = document.createElement("div"); row.className = "row";
+      ["approve", "reject"].forEach((decision) => {
+        const b = document.createElement("button"); b.textContent = decision === "approve" ? "Approve" : "Reject";
+        if (decision === "approve") b.className = "primary"; else b.className = "danger";
+        b.onclick = async () => {
+          b.disabled = true;
+          try { await api("POST", "/ui/review/decide", { id: it.id, decision }); refreshState(); }
+          catch (e) { meta.textContent = "failed: " + e.message; b.disabled = false; }
+        };
+        row.append(b);
+      });
+      box.append(t, meta, row); q.append(box);
+    });
+  }
+
+  async function refreshState() {
+    try {
+      const s = await api("GET", "/ui/state");
+      const on = !!s.review_mode;
+      $("reviewMode").checked = on;
+      setStatus($("reviewBadge"), "review: " + (on ? "on" : "off"), "pill " + (on ? "warn" : ""));
+      $("reviewNote").textContent = on
+        ? "Items below are waiting for your decision. The system already applied its automatic default."
+        : "Human review is off. Turn it on in the header to use this panel.";
+      const mem = s.memory;
+      const empty = !mem || (typeof mem === "object" && !Object.keys(mem).length);
+      $("memView").textContent = empty ? "Nothing to show yet (the memory layer has not provided a view)." : pretty(mem);
+      renderQueue(s.queue || []);
+      setStatus($("memStatus"), "");
+    } catch (e) { setStatus($("memStatus"), "could not load: " + e.message); }
+  }
+  $("refreshBtn").onclick = refreshState;
+
+  $("reviewMode").onchange = async (e) => {
+    try { await api("POST", "/ui/review-mode", { on: e.target.checked }); }
+    catch (err) { e.target.checked = !e.target.checked; }
+    refreshState();
+  };
+
+  $("resetBtn").onclick = async () => {
+    if (!confirm("Wipe all memory?")) return;
+    try { await api("POST", "/reset", {}); $("msgId").value = "m001"; refreshState(); }
+    catch (e) { alert("Reset failed: " + e.message); }
+  };
+
+  checkHealth(); refreshState();
+  setInterval(checkHealth, 15000);
+})();
+</script>
+</body>
+</html>

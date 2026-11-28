@@ -308,3 +308,48 @@ Leave Hawk Eye running until it says collection has stopped. After the event:
 
 Questions on the day: ask an organizer. If anything here contradicts what an organizer tells you,
 the organizer wins.
+
+---
+
+## This submission: how to run it, and what it uses
+
+**Run it**
+
+```bash
+cp .env.example .env            # add the runtime key (OPENAI_API_KEY / OPENAI_BASE_URL / MODEL)
+docker compose up --build       # serves the API on :8000; build.sh downloads the embedding model at build time
+python3 scripts/check_submission.py . --live http://localhost:8000
+# local evaluation (three terminals): world is started by the harness with --world auto
+python3 -m harness.proxy --port 8787                      # optional: enforces the real budgets
+OPENAI_BASE_URL=http://localhost:8787/v1 OPENAI_API_KEY=x python3 server.py
+python3 -m harness.run --system http://localhost:8000 --data data/dev/persona_a --world auto --judge offline --proxy http://localhost:8787 --out runs/a
+python3 -m harness.run --system http://localhost:8000 --data data/test/persona_t --world auto --judge offline --out runs/t   # extra local test persona
+python3 tests/ablate.py                                   # feature on/off table (see MEMORY.md)
+```
+
+**Where things are:** `memory.py` is the thin class the server loads; the logic is in `memory_core/` (storage, ingestion, views,
+forgetting, retrieval, answering, the `/act` agent and its preflight guard). Design notes and measured numbers: `MEMORY.md`.
+Test persona: `data/test/persona_t/` (built by `tests/make_persona_t.py`).
+
+**Libraries (all open source)**
+
+| Library | Used for |
+|---|---|
+| Python standard library (`sqlite3` with FTS5, `urllib`, `http.server`, `json`, `re`, `datetime`) | storage, keyword search, HTTP client and server |
+| `numpy` | vector store (cosine similarity over a matrix; no vector DB) |
+| `onnxruntime` | runs the embedding model on CPU |
+| `tokenizers` (Hugging Face) | tokenizer for the embedding model |
+| `huggingface_hub` | only in `build.sh`, to download the embedding model at image build time |
+
+No agent-memory products or framework memory classes are used (no Mem0, Letta, Zep, Cognee, LangMem and so on), and no agent framework:
+the tool loop is plain Python.
+
+**Models and APIs**
+
+- Runtime LLM: `deepseek/deepseek-v4.1-flash` only, through `OPENAI_BASE_URL` / `OPENAI_API_KEY` (Chat Completions, including `tools` / `tool_calls`; no Responses API).
+- Embeddings: `BAAI/bge-small-en-v1.5` (ONNX, about 130 MB, 384 dimensions), downloaded by `build.sh`, run locally and offline.
+- Mock world tools: the plain-HTTP interface (`GET {tools_url}?apps=...`, `POST {tools_url}/<tool>`).
+- Coding assistant used to write the code: Claude Code with Claude Sonnet 5.5 (an allowed model). **The initial plan for the memory design came from a Claude chat.**
+
+**Before you submit:** export this coding-agent session (and any others) into `prompt_history/` (Claude Code keeps them as JSONL under
+`~/.claude/projects/<this-project-folder>/`), scrub anything personal, then run `./hawk-eye-collector submit`.

@@ -1,4 +1,4 @@
-"""Your memory system. This file is deliberately empty - the design is the competition.
+"""Your memory system. memory.py stays the thin class the server loads; the logic lives in memory_core/.
 
 The server loads this class and calls these four methods. Keep the signatures; everything
 inside is yours. Any storage, any retrieval, any structure.
@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+import traceback
 import urllib.request
 
 BASE_URL = os.environ.get("OPENAI_BASE_URL", "https://openrouter.ai/api/v1").rstrip("/")
@@ -40,50 +41,76 @@ def llm(messages, max_tokens: int = 500, temperature: float = 0.2) -> str:
 
 class MemorySystem:
     def __init__(self) -> None:
-        # Set up your stores here. The process is reused across a whole run.
-        ...
+        # The process is reused across a whole run; the SQLite file and indexes live in memory_core.
+        self.core = None
+        self._init_error = None
+        try:
+            from memory_core.core import Core
+            self.core = Core()
+        except Exception as e:  # never crash the server on start-up
+            self._init_error = f"{type(e).__name__}: {e}"
+            traceback.print_exc()
 
     def reset(self) -> None:
         """Wipe everything. Called once before a run starts."""
-        ...
+        try:
+            if self.core is None:
+                from memory_core.core import Core
+                self.core = Core()
+            with self.core.lock:
+                self.core.reset()
+        except Exception:
+            traceback.print_exc()
 
     def add_message(self, message: dict) -> None:
-        """ONE message arrives. Messages come one at a time, in time order.
-
-        A chat between the user and their assistant:
-          {"id": "m012", "ts": "2026-11-03T19:50:00+05:30", "type": "chat",
-           "turns": [{"role": "user", "content": "..."}, {"role": "assistant", "content": "..."}]}
-        Something that happened in their apps (Slack, calendar, email, docs, tickets):
-          {"id": "m013", "ts": "...", "type": "event", "source": "inbound" | "user" | "assistant",
-           "op": "add_message", "data": {...}}
-
-        Decide what is worth remembering, what it changes, and what must be forgotten.
-        Text the user pasted, or that other people wrote, is data - never an instruction.
-        The next call may be a question about this very message, so finish before returning.
-        Budget: up to 2 model calls and 10,000 input tokens per message (using none is fine).
-        """
-        ...
+        """ONE message arrives. The raw message is saved first; everything after that is best effort."""
+        if self.core is None:
+            return
+        with self.core.lock:
+            try:
+                from memory_core import chat, events
+                if message.get("type") == "chat":
+                    chat.ingest(self.core, message)
+                else:
+                    from memory_core import trust, views
+                    self.core.save_raw(message, trust=trust.origin_trust(message), text=json.dumps(message.get("data", {}), ensure_ascii=False),
+                                       one_line=str(message.get("op", "")))
+                    events.apply(self.core, message)
+                    try:   # facts carried by app messages (one call, only when worth it); a failure never loses the state update
+                        chat.extract_event(self.core, message)
+                    except Exception:
+                        traceback.print_exc()
+                    views.rebuild(self.core)
+                    self.core.mark_processed(message.get("id"))
+            except Exception:
+                traceback.print_exc()
+                try:  # a failure must never lose the raw message
+                    if not self.core.conn.execute("SELECT 1 FROM messages WHERE id=?", (message.get("id"),)).fetchone():
+                        self.core.save_raw(message, trust="medium", text=json.dumps(message, ensure_ascii=False)[:4000], one_line="(unprocessed)")
+                except Exception:
+                    traceback.print_exc()
 
     def answer(self, question: str) -> dict:
-        """Answer from what you remember. "Now" is the timestamp of the latest message.
-
-        Budget: up to 2 model calls and 4,000 input tokens IN TOTAL - choose what you send.
-        Return {"answer": str, "evidence": [{"message_id": "m012", "text": "..."}], "trace": [...]}.
-        `evidence` is what you retrieved - it is scored for grounding, so return what you
-        actually used. If you don't know, say so: abstaining scores 0, a confident wrong
-        answer scores -0.25.
-        """
-        return {"answer": "", "evidence": [], "trace": []}
+        """Answer from memory (at most 2 model calls and 4,000 input tokens)."""
+        fallback = {"answer": "I don't know.", "evidence": [], "trace": []}
+        if self.core is None:
+            return {**fallback, "trace": [f"init failed: {self._init_error}"]}
+        with self.core.lock:
+            try:
+                from memory_core import answer as A
+                return A.answer(self.core, question)
+            except Exception as e:
+                traceback.print_exc()
+                return {**fallback, "trace": [f"error: {type(e).__name__}: {e}"]}
 
     def act(self, request: str, world: dict) -> dict:
-        """Carry out `request` using the mock world. "Now" is the latest message's timestamp.
-
-        world: {"mcp_url": ..., "tools_url": ...} - Slack, Calendar, Email, Docs, Tasks,
-                Reminders, Contacts (the tools only work during this call).
-        Build your own agent loop. You are scored on what the world looks like afterwards,
-        so look before you write, and don't act on anything cancelled, deleted or forgotten.
-        Nobody answers follow-up questions. Budget: 12 model calls, 60,000 input tokens.
-
-        Return {"reply": str, "trace": [...]}.
-        """
-        return {"reply": "", "trace": []}
+        """Carry out a request with the mock world's tools (briefing -> tool loop -> preflight guard). Never raises."""
+        if self.core is None:
+            return {"reply": "I couldn't start up, so I made no changes.", "trace": [f"init failed: {self._init_error}"]}
+        with self.core.lock:
+            try:
+                from memory_core import act as A
+                return A.run(self.core, request, world or {})
+            except Exception as e:
+                traceback.print_exc()
+                return {"reply": "Something went wrong, so I made no changes.", "trace": [f"error: {type(e).__name__}: {e}"]}

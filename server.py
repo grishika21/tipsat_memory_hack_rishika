@@ -27,6 +27,19 @@ if os.path.exists(".env"):
 mod_name, cls_name = os.environ.get("MEMORY_IMPL", "memory:MemorySystem").split(":")
 SYSTEM = getattr(importlib.import_module(mod_name), cls_name)()
 
+# ---- Demo UI (optional; the evaluation never calls these routes) ---------------------------
+# Human review is a DEMO feature. It is OFF unless someone switches it on in the UI. The five
+# endpoints above behave the same either way: the flag is only passed to the memory system
+# through the optional hooks below, which MemorySystem may or may not define.
+UI_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui", "index.html")
+REVIEW = {"on": False}
+
+
+def _hook(name, *args, default=None):
+    """Call an optional MemorySystem method for the demo UI, or return `default` if it has none."""
+    fn = getattr(SYSTEM, name, None)
+    return fn(*args) if callable(fn) else default
+
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
@@ -42,8 +55,29 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
-        if self.path == "/health":
+        path = self.path.split("?")[0]
+        if path == "/health":
             return self._send(200, {"ok": True})
+        if path in ("/ui", "/ui/"):
+            try:
+                with open(UI_FILE, "rb") as f:
+                    body = f.read()
+            except OSError:
+                return self._send(404, {"error": "ui not installed"})
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if path == "/ui/state":
+            try:
+                return self._send(200, {"review_mode": REVIEW["on"],
+                                        "memory": _hook("ui_state", default={}),
+                                        "queue": _hook("review_queue", default=[])})
+            except Exception as e:
+                traceback.print_exc()
+                return self._send(500, {"error": f"{type(e).__name__}: {e}"})
         self._send(404, {"error": "not found"})
 
     def do_POST(self):
@@ -67,6 +101,13 @@ class Handler(BaseHTTPRequestHandler):
                 if isinstance(out, str):
                     out = {"reply": out}
                 return self._send(200, {"reply": out.get("reply", ""), "trace": out.get("trace", [])})
+            if self.path == "/ui/review-mode":
+                REVIEW["on"] = bool(req.get("on"))
+                _hook("set_review_mode", REVIEW["on"])
+                return self._send(200, {"ok": True, "review_mode": REVIEW["on"]})
+            if self.path == "/ui/review/decide":
+                out = _hook("review_decide", req.get("id"), req.get("decision"), default={})
+                return self._send(200, {"ok": True, **(out if isinstance(out, dict) else {})})
             self._send(404, {"error": "not found"})
         except Exception as e:
             traceback.print_exc()
